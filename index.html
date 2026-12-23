@@ -68,7 +68,6 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
     <span id="who" class="mut"></span>
     <button id="btnSettings" class="gear hide" aria-label="設定" title="設定">⚙️</button>
     <button id="btnLogin" class="pri hide">Googleでログイン</button>
-    <button id="btnLogout" class="hide">ログアウト</button>
   </div>
 </header>
 <main>
@@ -112,6 +111,12 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
         <button id="btnExport">📤 JSONを書き出す</button>
       </div>
       <div id="importLog" class="mut" style="margin-top:6px"></div>
+    </div>
+    <div class="note" style="margin-bottom:0">
+      <b>アカウント</b>
+      <div class="settings-actions">
+        <button id="btnLogout" class="hide">ログアウト</button>
+      </div>
     </div>
   </div>
 </div>
@@ -175,7 +180,7 @@ $("btnLogin").onclick=login; $("btnLogin2").onclick=login;
     }});
   google.accounts.id.renderButton($("gisBtn"),{theme:"outline",size:"large",text:"signin_with",locale:"ja",width:280});
 })();
-$("btnLogout").onclick=()=>auth.signOut();
+$("btnLogout").onclick=()=>{$("settingsModal").classList.add("hide");auth.signOut();};
 auth.onAuthStateChanged(u=>{
   user=u; unsubs.forEach(f=>f()); unsubs=[];
   $("btnLogin").classList.toggle("hide",!!u);
