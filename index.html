@@ -65,6 +65,7 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
   <div id="loginView" class="loginbox hide">
     <div class="big">🍳</div>
     <p>Googleログインすると、スマホとパソコンで<br>同じレシピを同期して使えるよ。</p>
+    <div id="gisBtn" style="display:flex;justify-content:center;min-height:44px"></div>
     <button id="btnLogin2" class="pri" style="font-size:17px;padding:12px 26px">Googleでログイン</button>
     <p class="mut">レシピデータは自分のFirestoreにだけ保存され、<br>このページ（GitHub）には含まれません。</p>
   </div>
@@ -101,6 +102,7 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
 <div id="modal" class="modal hide"><div class="sheet" id="sheet"></div></div>
 <div id="toast" class="hide"></div>
 
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
@@ -147,6 +149,17 @@ function login(){
   });
 }
 $("btnLogin").onclick=login; $("btnLogin2").onclick=login;
+/* iPhone SafariではFirebaseのポップアップ受け渡しが切れるため、Google公式ボタンでも入れるようにする */
+(function initGis(){
+  if(!window.google||!google.accounts){setTimeout(initGis,300);return;}
+  google.accounts.id.initialize({
+    client_id:"678099181033-ds9oetiijscq0vcoq4q5id3oc6jsc7c0.apps.googleusercontent.com",
+    callback:r=>{
+      const cred=firebase.auth.GoogleAuthProvider.credential(r.credential);
+      auth.signInWithCredential(cred).catch(e=>toast("ログインできなかった: "+e.message));
+    }});
+  google.accounts.id.renderButton($("gisBtn"),{theme:"outline",size:"large",text:"signin_with",locale:"ja",width:280});
+})();
 $("btnLogout").onclick=()=>auth.signOut();
 auth.onAuthStateChanged(u=>{
   user=u; unsubs.forEach(f=>f()); unsubs=[];
