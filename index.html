@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Recipino（レシピーノ）</title>
+<meta name="theme-color" content="#e8734a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Recipino">
+<style>
+:root{--bg:#fff8f2;--card:#fff;--ink:#3a2a22;--mut:#8a7668;--acc:#e8734a;--acc2:#f6c177;--line:#f0ded2}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:var(--bg);color:var(--ink)}
+header{position:sticky;top:0;background:rgba(255,248,242,.95);backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:10px 14px;z-index:5}
+h1{font-size:20px;margin:0;display:inline-block}h1 .sub{font-size:12px;color:var(--mut);font-weight:normal;margin-left:6px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
+button{font:inherit;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 14px;cursor:pointer;color:var(--ink)}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:bold}
+button.on{background:var(--acc2);border-color:var(--acc2)}
+button:active{transform:scale(.97)}
+main{max-width:900px;margin:0 auto;padding:12px 14px 80px}
+input,select,textarea{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:#fff;width:100%}
+textarea{min-height:90px;line-height:1.5}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.controls .wide{grid-column:1/-1}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chip{font-size:12px;background:#fdeee3;border-radius:999px;padding:3px 10px;color:#9a5a3c}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;text-align:left;padding:0}
+.card img{width:100%;height:100px;object-fit:cover;display:block;background:#f6e8dc}
+.card .noimg{height:100px;display:flex;align-items:center;justify-content:center;font-size:34px;background:#f6e8dc}
+.card .t{padding:8px 10px;font-size:14px;font-weight:bold;line-height:1.35}
+.card .m{padding:0 10px 9px;font-size:12px;color:var(--mut)}
+.star{color:#f2a007}
+.modal{position:fixed;inset:0;background:rgba(40,25,15,.45);z-index:10;overflow:auto;padding:14px}
+.sheet{background:#fff;border-radius:18px;max-width:760px;margin:0 auto;padding:18px}
+.sheet h2{margin:4px 0 8px;font-size:20px;line-height:1.4}
+.sheet h3{margin:18px 0 6px;font-size:15px;color:var(--acc)}
+.sheet img.ph{width:100%;border-radius:12px;margin:6px 0}
+ul,ol{margin:4px 0;padding-left:22px;line-height:1.7}
+pre{white-space:pre-wrap;word-break:break-word;background:#faf3ec;border-radius:10px;padding:10px;font-size:13px;line-height:1.6}
+a{color:#c9542a}.mut{color:var(--mut);font-size:13px}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
+.hide{display:none!important}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#3a2a22;color:#fff;padding:10px 18px;border-radius:999px;z-index:30;font-size:14px;max-width:92vw;text-align:center}
+.loginbox{text-align:center;padding:48px 16px}
+.loginbox .big{font-size:54px}
+.note{background:#fff;border:1px dashed var(--acc2);border-radius:14px;padding:12px 14px;font-size:13px;line-height:1.7;margin:12px 0}
+@media(max-width:560px){.grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>🍳 Recipino<span class="sub">レシピーノ</span></h1>
+    <span class="sp"></span>
+    <span id="who" class="mut"></span>
+    <button id="btnLogin" class="pri hide">Googleでログイン</button>
+    <button id="btnLogout" class="hide">ログアウト</button>
+  </div>
+</header>
+<main>
+  <div id="loginView" class="loginbox hide">
+    <div class="big">🍳</div>
+    <p>Googleログインすると、スマホとパソコンで<br>同じレシピを同期して使えるよ。</p>
+    <button id="btnLogin2" class="pri" style="font-size:17px;padding:12px 26px">Googleでログイン</button>
+    <p class="mut">レシピデータは自分のFirestoreにだけ保存され、<br>このページ（GitHub）には含まれません。</p>
+  </div>
+
+  <div id="appView" class="hide">
+    <div class="controls">
+      <input id="q" class="wide" type="search" placeholder="🔍 料理名・食材・タグで検索（ひらがなでもOK）">
+      <select id="selPurpose"><option value="">用途：すべて</option></select>
+      <select id="selIng"><option value="">食材：すべて</option></select>
+    </div>
+    <div class="row">
+      <button id="btnFav">★ お気に入りだけ</button>
+      <button id="btnAdd" class="pri">＋ レシピ追加</button>
+      <span class="sp"></span>
+      <span id="count" class="mut"></span>
+    </div>
+    <div id="catChips" class="chips"></div>
+    <div id="list" class="grid"></div>
+    <p id="empty" class="mut hide" style="text-align:center;padding:30px">レシピが見つからないよ。</p>
+
+    <div class="note">
+      <b>データの移行・控えについて</b><br>
+      ・Space版Recipinoの最新データは、たまに「Recipinoの最新データを書き出して」と頼んでJSONファイルを受け取り、下の「JSONを取り込む」から選ぶと移せるよ（重複は自動でスキップ）。<br>
+      ・逆に、ここで追加・編集したレシピをたまに読ませたいときは「JSONを書き出す」でファイルを保存して、たまに渡してね。Space版へ取り込めるよ。<br>
+      <div class="row" style="margin-top:8px">
+        <button id="btnImport">📥 JSONを取り込む</button>
+        <input id="fileImport" type="file" accept=".json,application/json" multiple class="hide">
+        <button id="btnExport">📤 JSONを書き出す</button>
+      </div>
+      <div id="importLog" class="mut" style="margin-top:6px"></div>
+    </div>
+  </div>
+</main>
+
+<div id="modal" class="modal hide"><div class="sheet" id="sheet"></div></div>
+<div id="toast" class="hide"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+"use strict";
+const firebaseConfig = {"apiKey": "AIzaSyAum5GxFtfiSBmmLqQRWusCJxZKzvmW0ow", "authDomain": "panyryno.firebaseapp.com", "projectId": "panyryno", "storageBucket": "panyryno.firebasestorage.app", "messagingSenderId": "678099181033", "appId": "1:678099181033:web:0b84a8dd7dea39ee603f78"};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth(), db = firebase.firestore();
+let user=null, recipes=[], cats=[], images=[], unsubs=[];
+let favOnly=false, currentId=null;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function toast(m){const t=$("toast");t.textContent=m;t.classList.remove("hide");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.add("hide"),3200);}
+/* 検索用ゆれ吸収: 全角→半角、カタカナ→ひらがな、長音・小書き・空白除去 */
+function norm(s){
+  s=String(s??"").normalize("NFKC").toLowerCase();
+  s=s.replace(/[\u30a1-\u30f6]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+  s=s.replace(/ー/g,"").replace(/[ぁぃぅぇぉっゃゅょゎ]/g,c=>"あいうえおつやゆよわ"["ぁぃぅぇぉっゃゅょゎ".indexOf(c)]);
+  return s.replace(/[\s　・,、]/g,"");
+}
+const catName=id=>{const c=cats.find(c=>c.id===id);return c?c.name:"";};
+const purposeCats=()=>cats.filter(c=>c.kind==="purpose").sort((a,b)=>(a.order??99)-(b.order??99));
+const ingCats=()=>cats.filter(c=>c.kind!=="purpose").sort((a,b)=>(a.order??99)-(b.order??99));
+const recipeImages=rid=>images.filter(i=>i.recipeId===rid).sort((a,b)=>(a.order??a.sortOrder??0)-(b.order??b.sortOrder??0));
+function imgSrc(im){
+  if(!im) return "";
+  if(im.data) return im.data;
+  if(im.driveFileId) return "https://drive.google.com/thumbnail?id="+encodeURIComponent(im.driveFileId)+"&sz=w800";
+  return im.url||"";
+}
+function thumb(r){
+  if(r.thumbnail) return r.thumbnail;
+  if(r.videoId) return "https://i.ytimg.com/vi/"+r.videoId+"/mqdefault.jpg";
+  const im=recipeImages(r.id)[0]; return im?imgSrc(im):"";
+}
+
+/* ---------- 認証 ---------- */
+function login(){
+  const p=new firebase.auth.GoogleAuthProvider();
+  auth.signInWithPopup(p).catch(e=>{
+    if(e.code==="auth/popup-blocked"||e.code==="auth/cancelled-popup-request") auth.signInWithRedirect(p);
+    else toast("ログインできなかった: "+e.message);
+  });
+}
+$("btnLogin").onclick=login; $("btnLogin2").onclick=login;
+$("btnLogout").onclick=()=>auth.signOut();
+auth.onAuthStateChanged(u=>{
+  user=u; unsubs.forEach(f=>f()); unsubs=[];
+  $("btnLogin").classList.toggle("hide",!!u);
+  $("btnLogout").classList.toggle("hide",!u);
+  $("loginView").classList.toggle("hide",!!u);
+  $("appView").classList.toggle("hide",!u);
+  $("who").textContent=u?(u.displayName||u.email||""):"";
+  if(!u){recipes=[];cats=[];images=[];return;}
+  const base=db.collection("users").doc(u.uid);
+  const watch=(name,set)=>unsubs.push(base.collection(name).onSnapshot(
+    s=>{set(s.docs.map(d=>({id:d.id,...d.data()})));render();},
+    e=>toast("読み込みエラー: "+e.message)));
+  watch("recipes",v=>recipes=v);
+  watch("cats",v=>{cats=v;renderCatControls();});
+  watch("images",v=>images=v);
+});
+
+/* ---------- 一覧 ---------- */
+function renderCatControls(){
+  const keep=(sel,list,label)=>{const v=sel.value;
+    sel.innerHTML='<option value="">'+label+'：すべて</option>'+list.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+"</option>").join("");
+    sel.value=v;};
+  keep($("selPurpose"),purposeCats(),"用途");
+  keep($("selIng"),ingCats(),"食材");
+  $("catChips").innerHTML=
+    purposeCats().map(c=>'<span class="chip">用途：'+esc(c.name)+"</span>").join("")+
+    ingCats().map(c=>'<span class="chip">'+esc(c.name)+"</span>").join("");
+}
+function filtered(){
+  const qs=$("q").value.split(/[\s　]+/).map(norm).filter(Boolean), p=$("selPurpose").value, g=$("selIng").value;
+  return recipes.filter(r=>{
+    if(favOnly&&!r.favorite) return false;
+    if(p&&r.purposeId!==p) return false;
+    if(g&&r.ingId!==g) return false;
+    if(!qs.length) return true;
+    const hay=norm([r.title,(r.tags||[]).join(" "),r.memo,
+      (r.ingredients||[]).map(i=>typeof i==="string"?i:i.name).join(" "),
+      catName(r.purposeId),catName(r.ingId)].join(" "));
+    return qs.every(q=>hay.includes(q));
+  }).sort((a,b)=>String(b.updatedAt||b.createdAt||"").localeCompare(String(a.updatedAt||a.createdAt||"")));
+}
+function render(){
+  if(!user) return;
+  const list=filtered();
+  $("count").textContent=list.length+" / "+recipes.length+" 件";
+  $("empty").classList.toggle("hide",list.length>0);
+  $("list").innerHTML=list.map(r=>{
+    const t=thumb(r);
+    return '<button class="card" data-id="'+esc(r.id)+'">'+
+      (t?'<img loading="lazy" src="'+esc(t)+'" alt="">':'<div class="noimg">🍽</div>')+
+      '<div class="t">'+(r.favorite?'<span class="star">★</span> ':"")+esc(r.title||"(無題)")+"</div>"+
+      '<div class="m">'+esc([catName(r.purposeId),catName(r.ingId),r.servings].filter(Boolean).join(" ・ "))+"</div></button>";
+  }).join("");
+  document.querySelectorAll(".card").forEach(el=>el.onclick=()=>showDetail(el.dataset.id));
+}
+$("q").oninput=render; $("selPurpose").onchange=render; $("selIng").onchange=render;
+$("btnFav").onclick=()=>{favOnly=!favOnly;$("btnFav").classList.toggle("on",favOnly);render();};
+
+/* ---------- 詳細 ---------- */
+function openSheet(html){$("sheet").innerHTML=html;$("modal").classList.remove("hide");$("modal").scrollTop=0;}
+function closeSheet(){$("modal").classList.add("hide");currentId=null;}
+$("modal").addEventListener("click",e=>{if(e.target.id==="modal")closeSheet();});
+function ingText(i){return typeof i==="string"?i:[i.name,[i.amount,i.unit].filter(Boolean).join("")].filter(Boolean).join(" ");}
+function showDetail(id){
+  const r=recipes.find(x=>x.id===id); if(!r) return; currentId=id;
+  const ims=recipeImages(id), n=r.nutrition;
+  openSheet(
+    '<div class="row"><button onclick="closeSheet()">← 戻る</button><span class="sp"></span>'+
+    '<button id="dFav">'+(r.favorite?"★ お気に入り":"☆ お気に入り")+'</button>'+
+    '<button id="dEdit">✏️ 編集</button><button id="dDel">🗑 削除</button></div>'+
+    "<h2>"+esc(r.title||"(無題)")+"</h2>"+
+    '<div class="chips">'+[catName(r.purposeId),catName(r.ingId),r.servings,...(r.tags||[])].filter(Boolean)
+      .map(x=>'<span class="chip">'+esc(x)+"</span>").join("")+"</div>"+
+    (r.url?'<p><a href="'+esc(r.url)+'" target="_blank" rel="noopener">🔗 元のページを開く</a></p>':"")+
+    ims.map(im=>{const s=imgSrc(im);return s?'<img class="ph" src="'+esc(s)+'" alt="">':"";}).join("")+
+    (n&&n.kcal!=null?'<p class="mut">栄養の目安: '+esc(n.kcal)+"kcal / たんぱく質"+esc(n.proteinG??"-")+"g / 脂質"+esc(n.fatG??"-")+"g / 炭水化物"+esc(n.carbsG??"-")+"g"+
+      (n.basis==="per_serving"?"（1人分）":n.basis==="total"?"（全量）":"")+"</p>":"")+
+    ((r.ingredients||[]).length?"<h3>材料</h3><ul>"+r.ingredients.map(i=>"<li>"+esc(ingText(i))+"</li>").join("")+"</ul>":"")+
+    ((r.steps||[]).length?"<h3>作り方</h3><ol>"+r.steps.map(s=>"<li>"+esc(typeof s==="string"?s:(s.text||JSON.stringify(s)))+"</li>").join("")+"</ol>":"")+
+    (r.memo?"<h3>メモ</h3><pre>"+esc(r.memo)+"</pre>":"")+
+    (r.rawText?"<h3>元のテキスト</h3><pre>"+esc(r.rawText)+"</pre>":"")
+  );
+  $("dFav").onclick=async()=>{await col("recipes").doc(id).update({favorite:!r.favorite,updatedAt:new Date().toISOString()});toast(r.favorite?"お気に入りを外したよ":"★ お気に入りにしたよ");};
+  $("dEdit").onclick=()=>showForm(r);
+  $("dDel").onclick=async()=>{
+    if(!confirm("「"+(r.title||"")+"」を削除する？")) return;
+    const b=db.batch(); b.delete(col("recipes").doc(id));
+    recipeImages(id).forEach(im=>b.delete(col("images").doc(im.id)));
+    await b.commit(); closeSheet(); toast("削除したよ");
+  };
+}
+const col=name=>db.collection("users").doc(user.uid).collection(name);
+
+/* ---------- 追加・編集 ---------- */
+$("btnAdd").onclick=()=>showForm(null);
+function showForm(r){
+  const isNew=!r; r=r||{};
+  const opts=(list,cur)=>'<option value="">（なし）</option>'+list.map(c=>
+    '<option value="'+esc(c.id)+'"'+(c.id===cur?" selected":"")+">"+esc(c.name)+"</option>").join("");
+  openSheet(
+    '<div class="row"><button onclick="closeSheet()">← 戻る</button><span class="sp"></span>'+
+    '<button id="fSave" class="pri">保存</button></div>'+
+    "<h2>"+(isNew?"レシピ追加":"レシピ編集")+"</h2>"+
+    '<label>タイトル</label><input id="fTitle" value="'+esc(r.title||"")+'">'+
+    '<label>URL</label><input id="fUrl" value="'+esc(r.url||"")+'" placeholder="https://…">'+
+    '<label>何人分</label><input id="fServings" value="'+esc(r.servings||"")+'" placeholder="2人分">'+
+    '<label>用途</label><select id="fPurpose">'+opts(purposeCats(),r.purposeId)+"</select>"+
+    '<label>食材</label><select id="fIng">'+opts(ingCats(),r.ingId)+"</select>"+
+    '<label>タグ（カンマ区切り）</label><input id="fTags" value="'+esc((r.tags||[]).join(","))+'">'+
+    '<label>材料（1行に1つ。例：鶏むね肉 350g）</label><textarea id="fIngs">'+
+      esc((r.ingredients||[]).map(ingText).join("\n"))+"</textarea>"+
+    '<label>作り方（1行に1手順）</label><textarea id="fSteps">'+
+      esc((r.steps||[]).map(s=>typeof s==="string"?s:(s.text||"")).join("\n"))+"</textarea>"+
+    '<label>メモ</label><textarea id="fMemo">'+esc(r.memo||"")+"</textarea>"+
+    '<label>元のテキスト</label><textarea id="fRaw">'+esc(r.rawText||"")+"</textarea>"
+  );
+  $("fSave").onclick=async()=>{
+    const title=$("fTitle").value.trim();
+    if(!title){toast("タイトルを入れてね");return;}
+    const now=new Date().toISOString();
+    const data={title,url:$("fUrl").value.trim(),servings:$("fServings").value.trim(),
+      purposeId:$("fPurpose").value,ingId:$("fIng").value,
+      tags:$("fTags").value.split(/[,、]/).map(s=>s.trim()).filter(Boolean),
+      ingredients:$("fIngs").value.split("\n").map(s=>s.trim()).filter(Boolean).map(line=>{
+        const m=line.match(/^(.*?)[\s　]+([0-9０-９./]+)\s*(.*)$/);
+        return m?{name:m[1],amount:m[2],unit:m[3]||""}:{name:line,amount:"",unit:""};}),
+      steps:$("fSteps").value.split("\n").map(s=>s.trim()).filter(Boolean),
+      memo:$("fMemo").value,rawText:$("fRaw").value,updatedAt:now};
+    try{
+      if(isNew){await col("recipes").add({...data,favorite:false,source:"manual",createdAt:now});}
+      else{await col("recipes").doc(r.id).update(data);}
+      closeSheet(); toast("保存したよ");
+    }catch(e){toast("保存できなかった: "+e.message);}
+  };
+}
+
+/* ---------- インポート ----------
+   対応形式:
+   A) Space版書き出し {app:"recipino",version,cats:[{id,kind,name,keywords,isDefault}],
+      recipes:[{id,title,...,purposeId,ingId,favorite,nutrition,images:[{driveFileId,driveUrl,kind,sortOrder}]}]}
+   B) 旧形式 {recipes:[...],cats:[...]}（idは文字列）
+   C) 旧画像 {images:[{id,recipeId,data,kind,order}]}
+   重複（同じタイトル+URL）は新規作成せず、足りない項目だけ補う。既存データは上書きしない。 */
+$("btnImport").onclick=()=>$("fileImport").click();
+$("fileImport").onchange=async e=>{
+  const files=[...e.target.files]; e.target.value="";
+  if(!files.length) return;
+  const log=m=>{$("importLog").textContent=m;};
+  let added=0,merged=0,skipped=0,imgAdded=0,catAdded=0,errors=0;
+  const recipeKey=r=>norm(r.title)+"|"+norm(String(r.url||"").replace(/[?&](si|feature)=[^&]*/g,""));
+  try{
+    for(const f of files){
+      log("取り込み中: "+f.name);
+      const j=JSON.parse(await f.text());
+      const inCats=j.cats||[], inRecipes=j.recipes||[], inImages=j.images||[];
+      /* 分類: kind+名前で対応付け、なければ作成 */
+      const catMap={};
+      for(const c of inCats){
+        const kind=c.kind==="purpose"?"purpose":"ing";
+        let ex=cats.find(x=>(x.kind==="purpose"?"purpose":"ing")===kind&&norm(x.name)===norm(c.name));
+        if(!ex){
+          const ref=await col("cats").add({kind,name:c.name,keywords:c.keywords||[],
+            isDefault:!!c.isDefault,order:c.order??cats.length,createdAt:c.createdAt||new Date().toISOString()});
+          ex={id:ref.id,kind,name:c.name}; cats.push(ex); catAdded++;
+        }
+        catMap[String(c.id)]=ex.id;
+      }
+      /* レシピ */
+      const idMap={}; /* 取り込み元id -> Firestore id */
+      for(const r of inRecipes){
+        const key=recipeKey(r);
+        let ex=recipes.find(x=>recipeKey(x)===key)||recipes.find(x=>x.id===String(r.id));
+        const mapped={...r,
+          purposeId:catMap[String(r.purposeId)]||(cats.some(c=>c.id===r.purposeId)?r.purposeId:""),
+          ingId:catMap[String(r.ingId)]||(cats.some(c=>c.id===r.ingId)?r.ingId:"")};
+        delete mapped.id; delete mapped.images; delete mapped.imageCount;
+        if(!ex){
+          const ref=await col("recipes").add({...mapped,
+            favorite:!!r.favorite,createdAt:r.createdAt||new Date().toISOString(),
+            updatedAt:r.updatedAt||new Date().toISOString()});
+          ex={id:ref.id,...mapped}; recipes.push(ex); added++;
+        }else{
+          const fill={};
+          if(!ex.nutrition&&r.nutrition) fill.nutrition=r.nutrition;
+          if(!ex.thumbnail&&r.thumbnail) fill.thumbnail=r.thumbnail;
+          if(!ex.favorite&&r.favorite) fill.favorite=true;
+          if(!ex.rawText&&r.rawText) fill.rawText=r.rawText;
+          if(!(ex.ingredients||[]).length&&(r.ingredients||[]).length) fill.ingredients=r.ingredients;
+          if(!(ex.steps||[]).length&&(r.steps||[]).length) fill.steps=r.steps;
+          if(Object.keys(fill).length){await col("recipes").doc(ex.id).update(fill);Object.assign(ex,fill);merged++;}
+          else skipped++;
+        }
+        idMap[String(r.id)]=ex.id;
+        /* レシピ内包画像（Drive参照など） */
+        for(const im of (r.images||[])){
+          const dup=images.some(x=>x.recipeId===ex.id&&(
+            (im.driveFileId&&x.driveFileId===im.driveFileId)||(im.data&&x.data===im.data)));
+          if(dup) continue;
+          const doc={recipeId:ex.id,kind:im.kind||"",order:im.order??im.sortOrder??0,
+            createdAt:im.createdAt||new Date().toISOString()};
+          if(im.driveFileId){doc.driveFileId=im.driveFileId;doc.driveUrl=im.driveUrl||"";doc.driveName=im.driveName||"";}
+          if(im.data) doc.data=im.data;
+          const ref=await col("images").add(doc); images.push({id:ref.id,...doc}); imgAdded++;
+        }
+      }
+      /* トップレベル画像（旧形式 {images:[...]}） */
+      for(const im of inImages){
+        const rid=idMap[String(im.recipeId)]||
+          (recipes.some(x=>x.id===String(im.recipeId))?String(im.recipeId):null);
+        if(!rid){skipped++;continue;}
+        const dup=images.some(x=>x.recipeId===rid&&(
+          (im.driveFileId&&x.driveFileId===im.driveFileId)||(im.data&&x.data===im.data)));
+        if(dup){skipped++;continue;}
+        const doc={recipeId:rid,kind:im.kind||"",order:im.order??im.sortOrder??0,
+          createdAt:im.createdAt||new Date().toISOString()};
+        if(im.driveFileId){doc.driveFileId=im.driveFileId;doc.driveUrl=im.driveUrl||"";doc.driveName=im.driveName||"";}
+        if(im.data) doc.data=im.data;
+        try{const ref=await col("images").add(doc);images.push({id:ref.id,...doc});imgAdded++;}
+        catch(err){errors++;}
+      }
+    }
+    const msg="取り込み完了: レシピ追加"+added+"件 / 補完"+merged+"件 / スキップ"+skipped+
+      "件 / 画像追加"+imgAdded+"枚 / 分類追加"+catAdded+"件"+(errors?" / エラー"+errors+"件":"");
+    log(msg); toast(msg);
+  }catch(err){log("取り込みエラー: "+err.message);toast("取り込みエラー: "+err.message);}
+};
+
+/* ---------- エクスポート ----------
+   Space版へ取り込める形 {app:"recipino",version:1,cats,recipes(画像内包)} で書き出す。
+   たまにこのファイルを渡せば、Space版Recipinoへ取り込んで読める。 */
+$("btnExport").onclick=()=>{
+  const data={app:"recipino",version:1,exportedAt:new Date().toISOString(),
+    cats:cats.map(c=>({id:c.id,kind:c.kind,name:c.name,keywords:c.keywords||[],
+      isDefault:!!c.isDefault,order:c.order??null})),
+    recipes:recipes.map(r=>({...r,imageCount:recipeImages(r.id).length,
+      images:recipeImages(r.id).map(im=>{const {id,recipeId,...rest}=im;return rest;})}))};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="recipino-export-"+new Date().toISOString().slice(0,10)+".json";
+  a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  toast("書き出したよ。たまに渡せばSpace版へ取り込めるよ");
+};
+</script>
+</body>
+</html>
