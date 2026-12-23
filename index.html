@@ -81,7 +81,6 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
       <span class="sp"></span>
       <span id="count" class="mut"></span>
     </div>
-    <div id="catChips" class="chips"></div>
     <div id="list" class="grid"></div>
     <p id="empty" class="mut hide" style="text-align:center;padding:30px">レシピが見つからないよ。</p>
 
@@ -172,9 +171,6 @@ function renderCatControls(){
     sel.value=v;};
   keep($("selPurpose"),purposeCats(),"用途");
   keep($("selIng"),ingCats(),"食材");
-  $("catChips").innerHTML=
-    purposeCats().map(c=>'<span class="chip">用途：'+esc(c.name)+"</span>").join("")+
-    ingCats().map(c=>'<span class="chip">'+esc(c.name)+"</span>").join("");
 }
 function filtered(){
   const qs=$("q").value.split(/[\s　]+/).map(norm).filter(Boolean), p=$("selPurpose").value, g=$("selIng").value;
