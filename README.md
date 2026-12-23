@@ -36,3 +36,5 @@ Space版Recipinoをたま用の控えとして残しています。データはJ
   データの保護はFirestoreのセキュリティルール（本人のみ読み書き可）で行います。
 - 画像は、旧データのbase64画像と、Googleドライブ参照（driveFileId）の両方を表示できます。
   ドライブ参照の画像は、同じGoogleアカウントでログインしているブラウザで表示されます。
+
+公開URL: https://hachi922.github.io/recipino/
