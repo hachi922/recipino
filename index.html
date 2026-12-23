@@ -141,7 +141,8 @@ function thumb(r){
 function login(){
   const p=new firebase.auth.GoogleAuthProvider();
   auth.signInWithPopup(p).catch(e=>{
-    if(e.code==="auth/popup-blocked"||e.code==="auth/cancelled-popup-request") auth.signInWithRedirect(p);
+    if(e.code==="auth/popup-blocked"||e.code==="auth/cancelled-popup-request"||e.code==="auth/popup-closed-by-user")
+      toast("このブラウザではログイン画面が開けなかったよ。SafariやChromeで開き直してログインしてね");
     else toast("ログインできなかった: "+e.message);
   });
 }
