@@ -322,6 +322,296 @@ async function addImagesToRecipe(recipeId,files){
   return {ok,errs};
 }
 
+/* ---------- URLからレシピを取得 ----------
+   YouTube : Data API v3。概要欄と上位コメントを取り、レシピらしさで並べて一番上を使う。
+             （固定コメントにだけ材料を書く人が多いので、コメントも見る）
+   レシピサイト : ページの JSON-LD(schema.org/Recipe) を読む。ブラウザから他サイトを
+             直接は読めないため公開の中継を1枚はさむ。中継が落ちていると取れない。
+             JSON-LD が無いページは、本文テキストを下の解析にかける。
+   Instagram : 第三者の投稿を読むAPIが存在しないので自動では取れない。 */
+const YT_KEY="AIzaSyBfv3QulvCNqt0eTm6MrxBBXI_OoLCxo7k";
+const VIA=u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u);
+
+const NUM   = '(?:[0-9０-９]+(?:[.．][0-9０-９]+)?(?:[/／][0-9０-９]+)?|[½¼¾⅓⅔⅛])';
+const UNIT  = '(?:大さじ|小さじ|カップ|グラム|キロ|リットル|cc|ｃｃ|ml|ｍｌ|kg|ｋｇ|[gｇ]|[Llℓ]|個|本|枚|片|束|袋|缶|パック|尾|丁|玉|株|房|杯|さじ|かけ|切れ|人分|合|滴|振り|つまみ|粒|節|膳)';
+const VAGUE = '(?:少々|少量|適量|適宜|ひとつまみ|一つまみ|お好みで|お好みの量|各適量|たっぷり|ひたひた)';
+const BULLET = /^[\s\u3000・･◦‣▪▫\-–—+*＊●○◎◇◆■□▲△▼▽☆★>＞»]+/;
+const SEP    = /[\s\u3000…‥・．.:：\-–—~〜=＝]+$/;
+const SKIP   = /^(?:[#＃].*|https?:\/\/\S+.*|[▼▽△▲↓↑⇒→※・\-–—=＝~〜*＊_\s\u3000]+)$/;
+const FOOTER = /(チャンネル登録|高評価|いいね|サブチャンネル|メンバーシップ|お問い?合わせ|お仕事|ご依頼|使用(?:した)?(?:BGM|音源|楽曲|曲|機材)|効果音|楽天|購入(?:先|はこちら)|Instagram|Twitter|TikTok|X\(旧|フォロー(?:して|よろ))/i;
+const NUMBERED = /^[\s\u3000]*(?:[①-⑳]|[❶-❿]|[0-9０-９]{1,2}\s*[.．)）:：、。]|[(（]\s*[0-9０-９]{1,2}\s*[)）]|STEP\s*[0-9]+[.:：]?|手順\s*[0-9０-９]+[.:：]?)[\s\u3000]*/i;
+const INLINE_NO = /[①-⑳❶-❿]/g;
+
+function splitQty(q){
+  let m = q.match(new RegExp('^(大さじ|小さじ|カップ)\\s*(' + NUM + ')$'));
+  if (m) return { amount:m[2], unit:m[1] };
+  m = q.match(new RegExp('^(' + NUM + ')\\s*(' + UNIT + ')?$'));
+  if (m) return { amount:m[1], unit:m[2] || '' };
+  return { amount:q, unit:'' };
+}
+
+function parseIngredient(raw){
+  let s = String(raw).replace(BULLET, '').replace(/[\s\u3000]+$/, '');
+  if (!s || s.length > 42) return null;
+  if (/https?:\/\//.test(s)) return null;
+  const re = new RegExp('^(.*?)[\\s\\u3000…‥・．.:：\\-–—~〜]*((?:' + NUM + '\\s*' + UNIT + '?)|(?:' + UNIT + '\\s*' + NUM + ')|' + VAGUE + ')\\s*$');
+  const m = s.match(re);
+  if (!m) return null;
+  const name = m[1].replace(SEP, '').trim();
+  if (!name || name.length > 26) return null;
+  if (/^[0-9０-９]+$/.test(name)) return null;
+  return Object.assign({ name }, splitQty(m[2].trim()));
+}
+
+function findMarker(lines, re, maxLen){
+  for (let i = 0; i < lines.length; i++){
+    const bare = lines[i].replace(/[【】\[\]◆■●○★☆<>《》「」（）():：\s\u3000\-–—=＝▼▽↓]/g, '');
+    if (re.test(bare) && bare.length <= maxLen) return i;
+  }
+  return -1;
+}
+
+/* 連番が1行に詰め込まれている場合（①〜 ②〜 ③〜）をばらす */
+function splitInline(t){
+  const marks = t.match(INLINE_NO);
+  if (!marks || marks.length < 2) return null;
+  return t.split(/(?=[①-⑳❶-❿])/)
+          .map(x => x.replace(/^[①-⑳❶-❿][\s\u3000]*/, '').trim())
+          .filter(Boolean);
+}
+
+function collectSteps(lines, from, to){
+  const out = []; let buf = '', skipped = 0;
+  for (let i = from; i < to; i++){
+    const l = lines[i];
+    if (!l){ if (buf){ out.push(buf); buf = ''; } continue; }
+    if (FOOTER.test(l)) break;
+    if (SKIP.test(l)){ skipped++; if (skipped >= 3) break; continue; }
+    skipped = 0;
+    if (NUMBERED.test(l)){
+      if (buf) out.push(buf);
+      buf = l.replace(NUMBERED, '').trim();
+    } else if (buf && !/[。．！？!?」）)]$/.test(buf)){
+      buf += l;                    /* 折り返しの続き */
+    } else {
+      if (buf) out.push(buf);
+      buf = l;                     /* 1行 = 1手順 */
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+function parseRecipe(text){
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map(l => l.trim());
+  const iStart = findMarker(lines, /^材料/, 16);
+  const sStart = findMarker(lines, /^(作り方|作りかた|つくり方|手順|調理手順|作る|工程|レシピ)/, 12);
+
+  /* ---- 材料 ---- */
+  const ings = [];
+  let iEnd = -1;
+  if (iStart >= 0){
+    const limit = (sStart > iStart) ? sStart : lines.length;
+    let miss = 0;
+    for (let i = iStart + 1; i < limit; i++){
+      const l = lines[i];
+      if (!l) continue;
+      if (FOOTER.test(l)) break;
+      if (SKIP.test(l)) continue;
+      const g = parseIngredient(l);
+      if (g){ ings.push(g); miss = 0; iEnd = i + 1; }
+      else { miss++; if (miss >= 3) break; }
+    }
+    if (iEnd < 0) iEnd = Math.min(iStart + 1, limit);
+  }
+  if (!ings.length){
+    for (const l of lines){
+      if (!l || SKIP.test(l) || FOOTER.test(l)) continue;
+      const g = parseIngredient(l);
+      if (g) ings.push(g);
+    }
+  }
+
+  /* ---- 作り方：見出し → 番号行 → 材料のあと、の順に探す ---- */
+  let steps = [];
+  if (sStart >= 0) steps = collectSteps(lines, sStart + 1, lines.length);
+
+  if (!steps.length){
+    for (const l of lines){
+      if (!l || SKIP.test(l)) continue;
+      if (FOOTER.test(l)) break;
+      if (NUMBERED.test(l)) steps.push(l.replace(NUMBERED, '').trim());
+    }
+  }
+  if (!steps.length && iEnd > 0){
+    steps = collectSteps(lines, iEnd, lines.length).filter(t => !parseIngredient(t));
+  }
+  if (!steps.length){
+    steps = collectSteps(lines, 0, lines.length).filter(t => !parseIngredient(t) && t.length > 6);
+    if (steps.length) steps.shift();   /* 先頭はたいていタイトル */
+  }
+
+  /* ---- 仕上げ ---- */
+  const flat = [];
+  steps.forEach(t => { const p = splitInline(t); p ? flat.push.apply(flat, p) : flat.push(t); });
+  steps = flat;
+
+  if (steps.length === 1 && steps[0].length > 110){
+    const parts = steps[0].split('。').map(x => x.trim()).filter(Boolean);
+    if (parts.length > 1) steps = parts.map((x, i) => (i < parts.length - 1 || steps[0].endsWith('。')) ? x + '。' : x);
+  }
+  steps = steps.map(t => t.trim()).filter(t => t.length > 1);
+
+  const sv = String(text || '').match(/([0-9０-９]+\s*[〜~ー-]?\s*[0-9０-９]*)\s*人分/);
+  return { ingredients:ings, steps, servings: sv ? sv[0].replace(/\s/g, '') : '' };
+}
+
+/* ============================================================
+   YouTube
+   ============================================================ */
+function youtubeId(url){
+  const m = String(url).match(/(?:youtu\.be\/|youtube\.com\/(?:shorts\/|live\/|embed\/|v\/|watch\?(?:[^#]*&)?v=))([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+function instaRef(url){
+  const m = String(url).match(/instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/);
+  if (!m) return null;
+  return { kind: m[1] === 'reels' ? 'reel' : m[1], id: m[2] };
+}
+
+function recipeScore(t){
+  if (!t) return 0;
+  let s = 0;
+  if (/材料/.test(t)) s += 30;
+  if (/(作り方|作りかた|つくり方|手順)/.test(t)) s += 22;
+  s += (t.match(/大さじ|小さじ/g) || []).length * 4;
+  s += (t.match(new RegExp(NUM + '\\s*' + UNIT, 'g')) || []).length * 3;
+  s += Math.min(t.split('\n').filter(Boolean).length, 30) * 0.4;
+  return s;
+}
+
+/* ---- YouTube ---- */
+function ytId(u){
+  const m=String(u).match(/(?:youtu\.be\/|youtube\.com\/(?:shorts\/|live\/|embed\/|v\/|watch\?(?:[^#]*&)?v=))([A-Za-z0-9_-]{11})/);
+  return m?m[1]:null;
+}
+function igRef(u){
+  const m=String(u).match(/instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(p|reel|reels|tv)\//);
+  return !!m;
+}
+/* レシピらしさの採点。「材料」「作り方」や分量表記が多いほど高い */
+function recipeScore(t){
+  if(!t) return 0;
+  let s=0;
+  if(/材料/.test(t)) s+=30;
+  if(/(作り方|作りかた|つくり方|手順)/.test(t)) s+=22;
+  s+=(t.match(/大さじ|小さじ/g)||[]).length*4;
+  s+=(t.match(new RegExp(NUM+"\\s*"+UNIT,"g"))||[]).length*3;
+  s+=Math.min(t.split("\n").filter(Boolean).length,30)*0.4;
+  return s;
+}
+async function fetchYouTube(id){
+  if(!YT_KEY) throw new Error("YouTubeのAPIキーが設定されていないよ");
+  const vr=await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet&id="+id+"&key="+YT_KEY);
+  const vj=await vr.json();
+  if(vj.error) throw new Error("YouTube API: "+vj.error.message);
+  const sn=vj.items&&vj.items[0]&&vj.items[0].snippet;
+  if(!sn) throw new Error("その動画が見つからなかったよ。URLを確認してね");
+  const th=sn.thumbnails||{};
+  const sources=[{label:"概要欄",text:sn.description||""}];
+  try{
+    const cr=await fetch("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet&videoId="+id+
+      "&order=relevance&maxResults=40&textFormat=plainText&key="+YT_KEY);
+    const cj=await cr.json();
+    (cj.items||[]).forEach(it=>{
+      const c=it.snippet.topLevelComment.snippet;
+      const owner=c.authorChannelId&&c.authorChannelId.value===sn.channelId;
+      const txt=c.textDisplay||"";
+      if(txt.trim().length<20) return;
+      sources.push({label:(owner?"投稿者コメント":"コメント")+"・"+c.authorDisplayName,text:txt,owner});
+    });
+  }catch(e){/* コメント無効の動画 */}
+  const scored=sources.map((x,i)=>({x,i,sc:recipeScore(x.text)+(x.owner?12:0)+(i===0?6:0)}));
+  scored.sort((a,b)=>b.sc-a.sc||a.i-b.i);
+  return {title:sn.title||"",videoId:id,
+    thumbnail:(th.medium||th.high||th.default||{}).url||"",
+    sources:scored.map(o=>o.x)};
+}
+
+/* ---- レシピサイト（JSON-LD） ---- */
+function pickRecipeNode(j){
+  const found=[];
+  const walk=n=>{
+    if(!n||typeof n!=="object") return;
+    if(Array.isArray(n)){n.forEach(walk);return;}
+    const t=n["@type"], ts=Array.isArray(t)?t:[t];
+    if(ts.indexOf("Recipe")>=0) found.push(n);
+    if(n["@graph"]) walk(n["@graph"]);
+  };
+  walk(j);
+  return found[0]||null;
+}
+const stripTags=x=>String(x??"").replace(/<[^>]+>/g," ").replace(/[\s\u3000]+/g," ").trim();
+function ldSteps(x){
+  const out=[];
+  const walk=v=>{
+    if(!v) return;
+    if(typeof v==="string"){out.push(v);return;}
+    if(Array.isArray(v)){v.forEach(walk);return;}
+    if(v.itemListElement){walk(v.itemListElement);return;}
+    if(v.text) out.push(v.text); else if(v.name) out.push(v.name);
+  };
+  walk(x);
+  return out.map(stripTags).filter(s=>s.length>1);
+}
+function ldImage(x){
+  if(!x) return "";
+  if(typeof x==="string") return x;
+  if(Array.isArray(x)) return ldImage(x[0]);
+  return x.url||"";
+}
+async function fetchWebRecipe(url){
+  const res=await fetch(VIA(url));
+  if(!res.ok) throw new Error("ページを読めなかったよ（中継エラー "+res.status+"）");
+  const html=await res.text();
+  const doc=new DOMParser().parseFromString(html,"text/html");
+  for(const el of doc.querySelectorAll('script[type="application/ld+json"]')){
+    let j; try{ j=JSON.parse(el.textContent); }catch(e){ continue; }
+    const r=pickRecipeNode(j);
+    if(!r) continue;
+    const ings=[].concat(r.recipeIngredient||r.ingredients||[]).map(stripTags).filter(Boolean);
+    const steps=ldSteps(r.recipeInstructions);
+    if(!ings.length&&!steps.length) continue;
+    return {title:stripTags(r.name)||stripTags(doc.title),
+      servings:stripTags([].concat(r.recipeYield||[])[0]||""),
+      thumbnail:ldImage(r.image),
+      ingredients:ings,
+      steps, rawText:ings.join("\n")+"\n\n"+steps.join("\n"), via:"JSON-LD"};
+  }
+  /* JSON-LD が無いページ: 本文テキストを解析にかける */
+  doc.querySelectorAll("script,style,nav,header,footer,noscript").forEach(e=>e.remove());
+  const text=(doc.body?doc.body.innerText||doc.body.textContent:"")||"";
+  const got=parseRecipe(text);
+  if(!got.ingredients.length&&!got.steps.length)
+    throw new Error("このページからは材料と作り方を見つけられなかったよ。手で貼り付けてね");
+  return Object.assign({title:stripTags(doc.title),thumbnail:"",rawText:text.slice(0,4000),via:"本文"},got);
+}
+
+/* ---- 入口 ---- */
+async function fetchRecipeFromUrl(url){
+  const id=ytId(url);
+  if(id){
+    const y=await fetchYouTube(id);
+    const best=y.sources[0]||{text:""};
+    return Object.assign({title:y.title,videoId:y.videoId,thumbnail:y.thumbnail,
+      rawText:best.text,sources:y.sources,via:best.label||"概要欄"},parseRecipe(best.text));
+  }
+  if(igRef(url))
+    throw new Error("Instagramは外から投稿を読む方法がないんだ。キャプションをコピーして貼り付けるか、スクショを画像として足してね");
+  if(!/^https?:\/\//.test(url)) throw new Error("http から始まるURLを入れてね");
+  return await fetchWebRecipe(url);
+}
+
 /* ---------- 追加・編集 ---------- */
 $("btnAdd").onclick=()=>showForm(null);
 function showForm(r){
@@ -333,7 +623,10 @@ function showForm(r){
     '<button id="fSave" class="pri">保存</button></div>'+
     "<h2>"+(isNew?"レシピ追加":"レシピ編集")+"</h2>"+
     '<label>タイトル</label><input id="fTitle" value="'+esc(r.title||"")+'">'+
-    '<label>URL</label><input id="fUrl" value="'+esc(r.url||"")+'" placeholder="https://…">'+
+    '<label>URL</label>'+
+    '<div class="row"><input id="fUrl" style="flex:1;min-width:150px;width:auto" value="'+esc(r.url||"")+'" placeholder="https://…">'+
+    '<button id="fFetch" type="button">📥 取得</button></div>'+
+    '<div id="fFetchMsg" class="mut" style="margin-top:4px"></div><div id="fSrcPick"></div>'+
     '<label>何人分</label><input id="fServings" value="'+esc(r.servings||"")+'" placeholder="2人分">'+
     '<label>用途</label><select id="fPurpose">'+opts(purposeCats(),r.purposeId)+"</select>"+
     '<label>食材</label><select id="fIng">'+opts(ingCats(),r.ingId)+"</select>"+
@@ -376,6 +669,55 @@ function showForm(r){
     const files=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith("image/"));
     if(files.length&&$("fImgs")){e.preventDefault();queueFiles(files);toast("貼り付けた画像を追加したよ（保存で確定）");}
   };
+  /* ---- URLから取得 ---- */
+  let fetchedMeta={}, fetchedSources=null;
+  /* 「大さじ2」は数が後ろ。amount+unit の順に出すと日本語が崩れる */
+  const ingLine=g=>{
+    if(typeof g==="string") return g;
+    const u=g.unit||"", a=g.amount||"";
+    const q=(u==="大さじ"||u==="小さじ"||u==="カップ")?u+a:a+u;
+    return [g.name,q].filter(Boolean).join(" ");
+  };
+  const fillFrom=g=>{
+    if(g.title&&!$("fTitle").value.trim()) $("fTitle").value=g.title;
+    if(g.servings&&!$("fServings").value.trim()) $("fServings").value=g.servings;
+    $("fIngs").value=(g.ingredients||[]).map(ingLine).join("\n");
+    $("fSteps").value=(g.steps||[]).join("\n");
+    if(g.rawText) $("fRaw").value=g.rawText;
+    if(g.videoId) fetchedMeta.videoId=g.videoId;
+    if(g.thumbnail) fetchedMeta.thumbnail=g.thumbnail;
+  };
+  const said=(label,g)=>$("fFetchMsg").textContent=
+    "「"+label+"」から 材料"+(g.ingredients||[]).length+"件 / 手順"+(g.steps||[]).length+"件 を入れたよ。"+
+    ((g.ingredients||[]).length&&(g.steps||[]).length?"":"足りないところは手で直してね。");
+  const renderSrcPick=()=>{
+    const box=$("fSrcPick");
+    if(!fetchedSources||fetchedSources.length<2){box.innerHTML="";return;}
+    box.innerHTML='<label>取り込み元（うまく取れていないときは切り替えてね）</label><select id="fSrcSel">'+
+      fetchedSources.map((x,i)=>'<option value="'+i+'">'+esc(x.label)+"</option>").join("")+"</select>";
+    $("fSrcSel").onchange=e=>{
+      const src=fetchedSources[+e.target.value];
+      const g=parseRecipe(src.text); g.rawText=src.text;
+      fillFrom(g); said(src.label,g);
+    };
+  };
+  $("fFetch").onclick=async()=>{
+    const url=$("fUrl").value.trim();
+    if(!url){toast("URLを入れてね");return;}
+    if(($("fIngs").value.trim()||$("fSteps").value.trim())&&
+       !confirm("取得した内容で材料と作り方を置きかえるよ。いまの入力は消えるけどいい？")) return;
+    const btn=$("fFetch"); btn.disabled=true; btn.textContent="取得中…"; $("fFetchMsg").textContent="";
+    try{
+      const g=await fetchRecipeFromUrl(url);
+      fetchedSources=g.sources||null;
+      fillFrom(g); renderSrcPick(); said(g.via||"取得",g);
+      toast("取得したよ");
+    }catch(e){
+      $("fFetchMsg").textContent="取れなかった: "+e.message;
+      toast("取得できなかったよ");
+    }finally{ btn.disabled=false; btn.textContent="📥 取得"; }
+  };
+
   $("fSave").onclick=async()=>{
     const title=$("fTitle").value.trim();
     if(!title){toast("タイトルを入れてね");return;}
@@ -388,9 +730,12 @@ function showForm(r){
         return m?{name:m[1],amount:m[2],unit:m[3]||""}:{name:line,amount:"",unit:""};}),
       steps:$("fSteps").value.split("\n").map(s=>s.trim()).filter(Boolean),
       memo:$("fMemo").value,rawText:$("fRaw").value,updatedAt:now};
+    if(fetchedMeta.videoId) data.videoId=fetchedMeta.videoId;
+    if(fetchedMeta.thumbnail&&!r.thumbnail) data.thumbnail=fetchedMeta.thumbnail;
     try{
       let rid=r.id;
-      if(isNew){const ref=await col("recipes").add({...data,favorite:false,source:"manual",createdAt:now});rid=ref.id;}
+      if(isNew){const ref=await col("recipes").add({...data,favorite:false,
+        source:fetchedMeta.videoId?"youtube":"manual",createdAt:now});rid=ref.id;}
       else{await col("recipes").doc(r.id).update(data);}
       let imgMsg="";
       if(newImgFiles.length){
