@@ -43,6 +43,11 @@ textarea{min-height:90px;line-height:1.5}
 .sheet h2{margin:4px 0 8px;font-size:20px;line-height:1.4}
 .sheet h3{margin:18px 0 6px;font-size:15px;color:var(--acc)}
 .sheet img.ph{width:100%;border-radius:12px;margin:6px 0}
+.imggrid{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.imgcell{position:relative;width:104px}
+.imgcell img{width:104px;height:104px;object-fit:cover;border-radius:10px;display:block;background:var(--imgbg)}
+.imgcell button{position:absolute;top:4px;right:4px;min-height:30px;padding:2px 9px;font-size:12px;background:var(--toastbg);color:var(--toastink);border:none}
+.imgadd{margin:6px 0}
 ul,ol{margin:4px 0;padding-left:22px;line-height:1.7}
 pre{white-space:pre-wrap;word-break:break-word;background:var(--prebg);border-radius:10px;padding:10px;font-size:13px;line-height:1.6}
 a{color:var(--link)}.mut{color:var(--mut);font-size:13px}
@@ -254,6 +259,8 @@ function showDetail(id){
       .map(x=>'<span class="chip">'+esc(x)+"</span>").join("")+"</div>"+
     (r.url?'<p><a href="'+esc(r.url)+'" target="_blank" rel="noopener">🔗 元のページを開く</a></p>':"")+
     ims.map(im=>{const s=imgSrc(im);return s?'<img class="ph" src="'+esc(s)+'" alt="">':"";}).join("")+
+    '<div class="imgadd"><button id="dAddImg">🖼 画像を追加</button>'+
+    '<input id="dImgFile" type="file" accept="image/*" multiple class="hide"></div>'+
     (n&&n.kcal!=null?'<p class="mut">栄養の目安: '+esc(n.kcal)+"kcal / たんぱく質"+esc(n.proteinG??"-")+"g / 脂質"+esc(n.fatG??"-")+"g / 炭水化物"+esc(n.carbsG??"-")+"g"+
       (n.basis==="per_serving"?"（1人分）":n.basis==="total"?"（全量）":"")+"</p>":"")+
     ((r.ingredients||[]).length?"<h3>材料</h3><ul>"+r.ingredients.map(i=>"<li>"+esc(ingText(i))+"</li>").join("")+"</ul>":"")+
@@ -263,6 +270,16 @@ function showDetail(id){
   );
   $("dFav").onclick=async()=>{await col("recipes").doc(id).update({favorite:!r.favorite,updatedAt:new Date().toISOString()});toast(r.favorite?"お気に入りを外したよ":"★ お気に入りにしたよ");};
   $("dEdit").onclick=()=>showForm(r);
+  $("dAddImg").onclick=()=>$("dImgFile").click();
+  $("dImgFile").onchange=async e=>{
+    const files=[...e.target.files]; e.target.value="";
+    if(!files.length) return;
+    toast("画像を保存中…");
+    const {ok,errs}=await addImagesToRecipe(id,files);
+    if(ok) toast("画像を"+ok+"枚追加したよ");
+    if(errs.length) toast("追加できなかった画像: "+errs.join("、"));
+    showDetail(id);
+  };
   $("dDel").onclick=async()=>{
     if(!confirm("「"+(r.title||"")+"」を削除する？")) return;
     const b=db.batch(); b.delete(col("recipes").doc(id));
@@ -271,6 +288,39 @@ function showDetail(id){
   };
 }
 const col=name=>db.collection("users").doc(user.uid).collection(name);
+/* 画像を長辺1200px・JPEGに圧縮してdataURL化（Firestoreの1MB制限対策） */
+async function fileToDataUrl(file){
+  let bmp;
+  try{ bmp=await createImageBitmap(file); }
+  catch(e){
+    bmp=await new Promise((res,rej)=>{const im=new Image();const u=URL.createObjectURL(file);
+      im.onload=()=>{URL.revokeObjectURL(u);res(im);};im.onerror=rej;im.src=u;});
+  }
+  const w0=bmp.width,h0=bmp.height;
+  for(const [max,q] of [[1200,.8],[900,.72],[700,.62]]){
+    const s=Math.min(1,max/Math.max(w0,h0));
+    const cv=document.createElement("canvas");
+    cv.width=Math.max(1,Math.round(w0*s)); cv.height=Math.max(1,Math.round(h0*s));
+    const cx=cv.getContext("2d"); cx.fillStyle="#fff"; cx.fillRect(0,0,cv.width,cv.height);
+    cx.drawImage(bmp,0,0,cv.width,cv.height);
+    const url=cv.toDataURL("image/jpeg",q);
+    if(url.length<900000) return url;
+  }
+  throw new Error("画像が大きすぎて保存できないよ");
+}
+async function addImagesToRecipe(recipeId,files){
+  let order=recipeImages(recipeId).reduce((m,i)=>Math.max(m,(i.order??i.sortOrder??0)+1),0);
+  let ok=0; const errs=[];
+  for(const f of files){
+    try{
+      const data=await fileToDataUrl(f);
+      const doc={recipeId,kind:"",order:order++,createdAt:new Date().toISOString(),data};
+      const ref=await col("images").add(doc);
+      if(!images.some(x=>x.id===ref.id)) images.push({id:ref.id,...doc}); ok++;
+    }catch(e){ errs.push(f.name); }
+  }
+  return {ok,errs};
+}
 
 /* ---------- 追加・編集 ---------- */
 $("btnAdd").onclick=()=>showForm(null);
@@ -288,6 +338,10 @@ function showForm(r){
     '<label>用途</label><select id="fPurpose">'+opts(purposeCats(),r.purposeId)+"</select>"+
     '<label>食材</label><select id="fIng">'+opts(ingCats(),r.ingId)+"</select>"+
     '<label>タグ（カンマ区切り）</label><input id="fTags" value="'+esc((r.tags||[]).join(","))+'">'+
+    '<label>画像</label><div id="fImgs" class="imggrid"></div>'+
+    '<div class="imgadd"><button id="fAddImg" type="button">🖼 画像を追加</button> '+
+    '<span class="mut">スクショや写真を選べるよ。貼り付け（ペースト）でも追加できる</span>'+
+    '<input id="fImgFile" type="file" accept="image/*" multiple class="hide"></div>'+
     '<label>材料（1行に1つ。例：鶏むね肉 350g）</label><textarea id="fIngs">'+
       esc((r.ingredients||[]).map(ingText).join("\n"))+"</textarea>"+
     '<label>作り方（1行に1手順）</label><textarea id="fSteps">'+
@@ -295,6 +349,33 @@ function showForm(r){
     '<label>メモ</label><textarea id="fMemo">'+esc(r.memo||"")+"</textarea>"+
     '<label>元のテキスト</label><textarea id="fRaw">'+esc(r.rawText||"")+"</textarea>"
   );
+  const existImgs=isNew?[]:recipeImages(r.id).slice();
+  const delImgIds=new Set(); const newImgFiles=[];
+  const renderFImgs=()=>{
+    $("fImgs").innerHTML=
+      existImgs.filter(im=>!delImgIds.has(im.id)).map(im=>
+        '<div class="imgcell"><img src="'+esc(imgSrc(im))+'" alt="">'+
+        '<button type="button" data-del="'+esc(im.id)+'">✕ 削除</button></div>').join("")+
+      newImgFiles.map((f,i)=>
+        '<div class="imgcell"><img src="'+esc(f._url)+'" alt="">'+
+        '<button type="button" data-undonew="'+i+'">✕ 取消</button></div>').join("")+
+      ((!existImgs.length||delImgIds.size===existImgs.length)&&!newImgFiles.length?
+        '<span class="mut">まだ画像はないよ</span>':"");
+    $("fImgs").querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{delImgIds.add(b.dataset.del);renderFImgs();});
+    $("fImgs").querySelectorAll("[data-undonew]").forEach(b=>b.onclick=()=>{
+      const f=newImgFiles.splice(+b.dataset.undonew,1)[0]; if(f)URL.revokeObjectURL(f._url); renderFImgs();});
+  };
+  const queueFiles=files=>{
+    [...files].filter(f=>f.type.startsWith("image/")).forEach(f=>{f._url=URL.createObjectURL(f);newImgFiles.push(f);});
+    renderFImgs();
+  };
+  renderFImgs();
+  $("fAddImg").onclick=()=>$("fImgFile").click();
+  $("fImgFile").onchange=e=>{queueFiles(e.target.files);e.target.value="";};
+  $("sheet").onpaste=e=>{
+    const files=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith("image/"));
+    if(files.length&&$("fImgs")){e.preventDefault();queueFiles(files);toast("貼り付けた画像を追加したよ（保存で確定）");}
+  };
   $("fSave").onclick=async()=>{
     const title=$("fTitle").value.trim();
     if(!title){toast("タイトルを入れてね");return;}
@@ -308,9 +389,18 @@ function showForm(r){
       steps:$("fSteps").value.split("\n").map(s=>s.trim()).filter(Boolean),
       memo:$("fMemo").value,rawText:$("fRaw").value,updatedAt:now};
     try{
-      if(isNew){await col("recipes").add({...data,favorite:false,source:"manual",createdAt:now});}
+      let rid=r.id;
+      if(isNew){const ref=await col("recipes").add({...data,favorite:false,source:"manual",createdAt:now});rid=ref.id;}
       else{await col("recipes").doc(r.id).update(data);}
-      closeSheet(); toast("保存したよ");
+      let imgMsg="";
+      if(newImgFiles.length){
+        const {ok,errs}=await addImagesToRecipe(rid,newImgFiles);
+        if(ok) imgMsg+="・画像"+ok+"枚追加";
+        if(errs.length) imgMsg+="・追加できなかった画像: "+errs.join("、");
+      }
+      for(const iid of delImgIds){await col("images").doc(iid).delete();}
+      if(delImgIds.size) imgMsg+="・画像"+delImgIds.size+"枚削除";
+      closeSheet(); toast("保存したよ"+imgMsg);
     }catch(e){toast("保存できなかった: "+e.message);}
   };
 }
