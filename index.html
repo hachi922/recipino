@@ -37,6 +37,7 @@ textarea{min-height:90px;line-height:1.5}
 .card .noimg{height:100px;display:flex;align-items:center;justify-content:center;font-size:34px;background:var(--imgbg)}
 .card .t{padding:8px 10px;font-size:14px;font-weight:bold;line-height:1.35}
 .card .m{padding:0 10px 9px;font-size:12px;color:var(--mut)}
+.badge-new{font-size:10px;font-weight:bold;background:var(--acc);color:#fff;border-radius:999px;padding:1px 6px;margin-right:4px;vertical-align:1px}
 .star{color:#f2a007}
 .modal{position:fixed;inset:0;background:rgba(40,25,15,.45);z-index:10;overflow:auto;padding:14px}
 .sheet{background:var(--card);border-radius:18px;max-width:760px;margin:0 auto;padding:18px}
@@ -89,9 +90,16 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
       <input id="q" class="wide" type="search" placeholder="🔍 料理名・食材・タグで検索（ひらがなでもOK）">
       <select id="selPurpose"><option value="">用途：すべて</option></select>
       <select id="selIng"><option value="">食材：すべて</option></select>
+      <select id="selSort" class="wide">
+        <option value="new">並び：登録が新しい順</option>
+        <option value="upd">並び：更新が新しい順</option>
+        <option value="old">並び：登録が古い順</option>
+        <option value="title">並び：名前順</option>
+      </select>
     </div>
     <div class="row">
       <button id="btnFav">★ お気に入りだけ</button>
+      <button id="btnUnset">🏷 未分類だけ</button>
       <button id="btnAdd" class="pri">＋ レシピ追加</button>
       <span class="sp"></span>
       <span id="count" class="mut"></span>
@@ -137,7 +145,7 @@ const firebaseConfig = {"apiKey": "AIzaSyAum5GxFtfiSBmmLqQRWusCJxZKzvmW0ow", "au
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth(), db = firebase.firestore();
 let user=null, recipes=[], cats=[], images=[], unsubs=[];
-let favOnly=false, currentId=null;
+let favOnly=false, unsetOnly=false, currentId=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function toast(m){const t=$("toast");t.textContent=m;t.classList.remove("hide");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.add("hide"),3200);}
@@ -148,6 +156,23 @@ function norm(s){
   s=s.replace(/ー/g,"").replace(/[ぁぃぅぇぉっゃゅょゎ]/g,c=>"あいうえおつやゆよわ"["ぁぃぅぇぉっゃゅょゎ".indexOf(c)]);
   return s.replace(/[\s　・,、]/g,"");
 }
+/* 登録からの経過。最近のものはことばで、古いものは日付で出す */
+function ago(iso){
+  const d=new Date(iso); if(isNaN(d)) return "";
+  const days=Math.floor((Date.now()-d.getTime())/86400000);
+  if(days<=0) return "きょう";
+  if(days===1) return "きのう";
+  if(days<7) return days+"日前";
+  if(days<28) return Math.floor(days/7)+"週間前";
+  const y=d.getFullYear()!==new Date().getFullYear()?d.getFullYear()+"/":"";
+  return y+(d.getMonth()+1)+"/"+d.getDate();
+}
+const isNewRecipe=r=>{
+  const d=new Date(r.createdAt);
+  return !isNaN(d)&&Date.now()-d.getTime()<7*86400000;
+};
+const hasCat=id=>!!id&&cats.some(c=>c.id===id);
+const isUnset=r=>!hasCat(r.purposeId)||!hasCat(r.ingId);
 const catName=id=>{const c=cats.find(c=>c.id===id);return c?c.name:"";};
 const purposeCats=()=>cats.filter(c=>c.kind==="purpose").sort((a,b)=>(a.order??99)-(b.order??99));
 const ingCats=()=>cats.filter(c=>c.kind!=="purpose").sort((a,b)=>(a.order??99)-(b.order??99));
@@ -207,40 +232,57 @@ auth.onAuthStateChanged(u=>{
 /* ---------- 一覧 ---------- */
 function renderCatControls(){
   const keep=(sel,list,label)=>{const v=sel.value;
-    sel.innerHTML='<option value="">'+label+'：すべて</option>'+list.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+"</option>").join("");
+    sel.innerHTML='<option value="">'+label+'：すべて</option>'+
+      '<option value="__none">'+label+'：未分類</option>'+list.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+"</option>").join("");
     sel.value=v;};
   keep($("selPurpose"),purposeCats(),"用途");
   keep($("selIng"),ingCats(),"食材");
 }
+const sKey=v=>String(v||"");
+const SORTS={
+  new:  (a,b)=>sKey(b.createdAt).localeCompare(sKey(a.createdAt)),
+  old:  (a,b)=>sKey(a.createdAt).localeCompare(sKey(b.createdAt)),
+  upd:  (a,b)=>sKey(b.updatedAt||b.createdAt).localeCompare(sKey(a.updatedAt||a.createdAt)),
+  title:(a,b)=>norm(a.title).localeCompare(norm(b.title),"ja"),
+};
 function filtered(){
   const qs=$("q").value.split(/[\s　]+/).map(norm).filter(Boolean), p=$("selPurpose").value, g=$("selIng").value;
   return recipes.filter(r=>{
     if(favOnly&&!r.favorite) return false;
-    if(p&&r.purposeId!==p) return false;
-    if(g&&r.ingId!==g) return false;
+    if(unsetOnly&&!isUnset(r)) return false;
+    if(p==="__none"){ if(hasCat(r.purposeId)) return false; }
+    else if(p&&r.purposeId!==p) return false;
+    if(g==="__none"){ if(hasCat(r.ingId)) return false; }
+    else if(g&&r.ingId!==g) return false;
     if(!qs.length) return true;
     const hay=norm([r.title,(r.tags||[]).join(" "),r.memo,
       (r.ingredients||[]).map(i=>typeof i==="string"?i:i.name).join(" "),
       catName(r.purposeId),catName(r.ingId)].join(" "));
     return qs.every(q=>hay.includes(q));
-  }).sort((a,b)=>String(b.updatedAt||b.createdAt||"").localeCompare(String(a.updatedAt||a.createdAt||"")));
+  }).sort(SORTS[$("selSort").value]||SORTS.new);
 }
 function render(){
   if(!user) return;
   const list=filtered();
   $("count").textContent=list.length+" / "+recipes.length+" 件";
+  const nUnset=recipes.filter(isUnset).length;
+  $("btnUnset").textContent="🏷 未分類だけ"+(nUnset?"（"+nUnset+"）":"");
   $("empty").classList.toggle("hide",list.length>0);
   $("list").innerHTML=list.map(r=>{
     const t=thumb(r);
     return '<button class="card" data-id="'+esc(r.id)+'">'+
       (t?'<img loading="lazy" src="'+esc(t)+'" alt="">':'<div class="noimg">🍽</div>')+
-      '<div class="t">'+(r.favorite?'<span class="star">★</span> ':"")+esc(r.title||"(無題)")+"</div>"+
-      '<div class="m">'+esc([catName(r.purposeId),catName(r.ingId),r.servings].filter(Boolean).join(" ・ "))+"</div></button>";
+      '<div class="t">'+(isNewRecipe(r)?'<span class="badge-new">NEW</span>':"")+
+        (r.favorite?'<span class="star">★</span> ':"")+esc(r.title||"(無題)")+"</div>"+
+      '<div class="m">'+esc([catName(r.purposeId),catName(r.ingId),r.servings,ago(r.createdAt)]
+        .filter(Boolean).join(" ・ "))+"</div></button>";
   }).join("");
   document.querySelectorAll(".card").forEach(el=>el.onclick=()=>showDetail(el.dataset.id));
 }
 $("q").oninput=render; $("selPurpose").onchange=render; $("selIng").onchange=render;
+$("selSort").onchange=render;
 $("btnFav").onclick=()=>{favOnly=!favOnly;$("btnFav").classList.toggle("on",favOnly);render();};
+$("btnUnset").onclick=()=>{unsetOnly=!unsetOnly;$("btnUnset").classList.toggle("on",unsetOnly);render();};
 
 /* ---------- 詳細 ---------- */
 function openSheet(html){$("sheet").innerHTML=html;$("modal").classList.remove("hide");$("modal").scrollTop=0;}
@@ -255,7 +297,8 @@ function showDetail(id){
     '<button id="dFav">'+(r.favorite?"★ お気に入り":"☆ お気に入り")+'</button>'+
     '<button id="dEdit">✏️ 編集</button><button id="dDel">🗑 削除</button></div>'+
     "<h2>"+esc(r.title||"(無題)")+"</h2>"+
-    '<div class="chips">'+[catName(r.purposeId),catName(r.ingId),r.servings,...(r.tags||[])].filter(Boolean)
+    '<div class="chips">'+[catName(r.purposeId),catName(r.ingId),r.servings,
+      r.createdAt?"登録 "+ago(r.createdAt):"",...(r.tags||[])].filter(Boolean)
       .map(x=>'<span class="chip">'+esc(x)+"</span>").join("")+"</div>"+
     (r.url?'<p><a href="'+esc(r.url)+'" target="_blank" rel="noopener">🔗 元のページを開く</a></p>':"")+
     ims.map(im=>{const s=imgSrc(im);return s?'<img class="ph" src="'+esc(s)+'" alt="">':"";}).join("")+
