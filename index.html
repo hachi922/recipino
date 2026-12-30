@@ -32,7 +32,19 @@ textarea{min-height:90px;line-height:1.5}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 .chip{font-size:12px;background:var(--chipbg);border-radius:999px;padding:3px 10px;color:var(--chipink)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:10px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;text-align:left;padding:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;text-align:left;padding:0;position:relative}
+.card.picked{outline:2px solid var(--acc);outline-offset:-2px}
+.card .ck{position:absolute;top:7px;left:7px;width:26px;height:26px;border-radius:8px;
+  background:rgba(255,255,255,.9);border:2px solid var(--line);color:transparent;
+  display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:bold}
+.card.picked .ck{background:var(--acc);border-color:var(--acc);color:#fff}
+.selbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);
+  border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(0,0,0,.12);
+  padding:10px 14px calc(10px + env(safe-area-inset-bottom));
+  display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.selbar .n{font-weight:bold;white-space:nowrap}
+.selbar select{flex:1 1 150px;min-width:0;width:auto}
+body.selecting main{padding-bottom:170px}
 .card img{width:100%;height:100px;object-fit:cover;display:block;background:var(--imgbg)}
 .card .noimg{height:100px;display:flex;align-items:center;justify-content:center;font-size:34px;background:var(--imgbg)}
 .card .t{padding:8px 10px;font-size:14px;font-weight:bold;line-height:1.35}
@@ -100,6 +112,7 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
     <div class="row">
       <button id="btnFav">★ お気に入りだけ</button>
       <button id="btnUnset">🏷 未分類だけ</button>
+      <button id="btnSel">☑️ 選ぶ</button>
       <button id="btnAdd" class="pri">＋ レシピ追加</button>
       <span class="sp"></span>
       <span id="count" class="mut"></span>
@@ -133,6 +146,13 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
     </div>
   </div>
 </div>
+<div id="selbar" class="selbar hide">
+  <span class="n" id="selN">0件</span>
+  <button id="selAll">表示中を全部</button>
+  <button id="selEnd">やめる</button>
+  <select id="setPurpose"></select>
+  <select id="setIng"></select>
+</div>
 <div id="toast" class="hide"></div>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -147,6 +167,7 @@ const auth = firebase.auth(), db = firebase.firestore();
 let user=null, recipes=[], cats=[], images=[], unsubs=[];
 let catsLoaded=false, refreshFormCats=null;
 let favOnly=false, unsetOnly=false, currentId=null;
+let selMode=false, sel=new Set(), lastList=[];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function toast(m){const t=$("toast");t.textContent=m;t.classList.remove("hide");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.add("hide"),3200);}
@@ -253,6 +274,7 @@ function renderCatControls(){
     sel.value=v;};
   keep($("selPurpose"),purposeCats(),"用途");
   keep($("selIng"),ingCats(),"食材");
+  if(selMode) fillSetSelects();
 }
 const tNew=r=>toMs(r.createdAt), tUpd=r=>toMs(r.updatedAt)||toMs(r.createdAt);
 /* 日時のないレシピは、どちらの向きでも最後に置く */
@@ -287,22 +309,90 @@ function render(){
   $("count").textContent=list.length+" / "+recipes.length+" 件";
   const nUnset=recipes.filter(isUnset).length;
   $("btnUnset").textContent="🏷 未分類だけ"+(nUnset?"（"+nUnset+"）":"");
+  lastList=list;
+  if(sel.size){ const live=new Set(recipes.map(r=>r.id)); sel.forEach(id=>{if(!live.has(id))sel.delete(id);}); }
   $("empty").classList.toggle("hide",list.length>0);
   $("list").innerHTML=list.map(r=>{
     const t=thumb(r);
-    return '<button class="card" data-id="'+esc(r.id)+'">'+
+    return '<button class="card'+(selMode&&sel.has(r.id)?" picked":"")+'" data-id="'+esc(r.id)+'">'+
+      (selMode?'<span class="ck">✓</span>':"")+
       (t?'<img loading="lazy" src="'+esc(t)+'" alt="">':'<div class="noimg">🍽</div>')+
       '<div class="t">'+(isNewRecipe(r)?'<span class="badge-new">NEW</span>':"")+
         (r.favorite?'<span class="star">★</span> ':"")+esc(r.title||"(無題)")+"</div>"+
       '<div class="m">'+esc([catName(r.purposeId),catName(r.ingId),r.servings,ago(r.createdAt)]
         .filter(Boolean).join(" ・ "))+"</div></button>";
   }).join("");
-  document.querySelectorAll(".card").forEach(el=>el.onclick=()=>showDetail(el.dataset.id));
+  document.querySelectorAll(".card").forEach(el=>el.onclick=()=>{
+    const id=el.dataset.id;
+    if(!selMode){showDetail(id);return;}
+    sel.has(id)?sel.delete(id):sel.add(id);
+    render();
+  });
+  updateSelBar();
 }
 $("q").oninput=render; $("selPurpose").onchange=render; $("selIng").onchange=render;
 $("selSort").onchange=render;
 $("btnFav").onclick=()=>{favOnly=!favOnly;$("btnFav").classList.toggle("on",favOnly);render();};
 $("btnUnset").onclick=()=>{unsetOnly=!unsetOnly;$("btnUnset").classList.toggle("on",unsetOnly);render();};
+
+/* ---------- まとめて分類を変える ---------- */
+function setSelMode(on){
+  selMode=on; if(!on) sel.clear();
+  document.body.classList.toggle("selecting",on);
+  $("selbar").classList.toggle("hide",!on);
+  $("btnSel").classList.toggle("on",on);
+  $("btnSel").textContent=on?"☑️ 選ぶのをやめる":"☑️ 選ぶ";
+  if(on) fillSetSelects();
+  render();
+}
+$("btnSel").onclick=()=>setSelMode(!selMode);
+$("selEnd").onclick=()=>setSelMode(false);
+function updateSelBar(){
+  if(!selMode) return;
+  $("selN").textContent=sel.size?sel.size+"件":"選んでね";
+  const allOn=lastList.length&&lastList.every(r=>sel.has(r.id));
+  $("selAll").textContent=allOn?"選択を外す":"表示中を全部";
+  $("setPurpose").disabled=$("setIng").disabled=!sel.size;
+}
+$("selAll").onclick=()=>{
+  const allOn=lastList.length&&lastList.every(r=>sel.has(r.id));
+  lastList.forEach(r=>allOn?sel.delete(r.id):sel.add(r.id));
+  render();
+};
+/* カテゴリを選んだ瞬間に適用する。選び直せば戻せるので確認は挟まない */
+function fillSetSelects(){
+  const build=(sel2,list,label)=>{
+    sel2.innerHTML='<option value="">'+label+'を変える…</option>'+
+      '<option value="__none">（未分類にする）</option>'+
+      list.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+"</option>").join("");
+    sel2.value="";
+  };
+  build($("setPurpose"),purposeCats(),"用途");
+  build($("setIng"),ingCats(),"食材");
+}
+async function bulkSet(field,val,label){
+  const ids=[...sel];
+  if(!ids.length) return;
+  try{
+    const now=new Date().toISOString();
+    for(let i=0;i<ids.length;i+=400){            /* Firestoreのバッチは500件まで */
+      const b=db.batch();
+      ids.slice(i,i+400).forEach(id=>b.update(col("recipes").doc(id),{[field]:val,updatedAt:now}));
+      await b.commit();
+    }
+    toast(ids.length+"件を「"+label+"」にしたよ");
+  }catch(e){ toast("変えられなかった: "+e.message); }
+}
+$("setPurpose").onchange=async e=>{
+  const v=e.target.value; e.target.value="";
+  if(!v) return;
+  await bulkSet("purposeId",v==="__none"?"":v,v==="__none"?"未分類":catName(v));
+};
+$("setIng").onchange=async e=>{
+  const v=e.target.value; e.target.value="";
+  if(!v) return;
+  await bulkSet("ingId",v==="__none"?"":v,v==="__none"?"未分類":catName(v));
+};
 
 /* ---------- 詳細 ---------- */
 function openSheet(html){refreshFormCats=null;$("sheet").innerHTML=html;$("modal").classList.remove("hide");$("modal").scrollTop=0;}
