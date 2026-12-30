@@ -145,6 +145,7 @@ const firebaseConfig = {"apiKey": "AIzaSyAum5GxFtfiSBmmLqQRWusCJxZKzvmW0ow", "au
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth(), db = firebase.firestore();
 let user=null, recipes=[], cats=[], images=[], unsubs=[];
+let catsLoaded=false, refreshFormCats=null;
 let favOnly=false, unsetOnly=false, currentId=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -156,9 +157,23 @@ function norm(s){
   s=s.replace(/ー/g,"").replace(/[ぁぃぅぇぉっゃゅょゎ]/g,c=>"あいうえおつやゆよわ"["ぁぃぅぇぉっゃゅょゎ".indexOf(c)]);
   return s.replace(/[\s　・,、]/g,"");
 }
+/* 日時をミリ秒にそろえる。ISO文字列・数値・Firestoreの日時型が混ざっていても比べられるように */
+function toMs(v){
+  if(!v) return 0;
+  if(typeof v==="object"){
+    if(typeof v.toMillis==="function") return v.toMillis();
+    if(v instanceof Date) return v.getTime()||0;
+    const sec=v.seconds??v._seconds; return sec?sec*1000:0;
+  }
+  const n=typeof v==="number"?v:/^\d{9,}$/.test(v)?Number(v):NaN;
+  if(!isNaN(n)) return n<1e11?n*1000:n;
+  const t=String(v).trim().replace(/\//g,"-").replace(/^(\d{4}-\d{2}-\d{2}) (\d)/,"$1T$2");
+  return Date.parse(t)||Date.parse(v)||0;
+}
 /* 登録からの経過。最近のものはことばで、古いものは日付で出す */
 function ago(iso){
-  const d=new Date(iso); if(isNaN(d)) return "";
+  const ms=toMs(iso); if(!ms) return "";
+  const d=new Date(ms);
   const days=Math.floor((Date.now()-d.getTime())/86400000);
   if(days<=0) return "きょう";
   if(days===1) return "きのう";
@@ -168,8 +183,8 @@ function ago(iso){
   return y+(d.getMonth()+1)+"/"+d.getDate();
 }
 const isNewRecipe=r=>{
-  const d=new Date(r.createdAt);
-  return !isNaN(d)&&Date.now()-d.getTime()<7*86400000;
+  const ms=toMs(r.createdAt);
+  return !!ms&&Date.now()-ms<7*86400000;
 };
 const hasCat=id=>!!id&&cats.some(c=>c.id===id);
 const isUnset=r=>!hasCat(r.purposeId)||!hasCat(r.ingId);
@@ -219,13 +234,14 @@ auth.onAuthStateChanged(u=>{
   $("loginView").classList.toggle("hide",!!u);
   $("appView").classList.toggle("hide",!u);
   $("who").textContent=u?(u.displayName||u.email||""):"";
+  catsLoaded=false;
   if(!u){recipes=[];cats=[];images=[];return;}
   const base=db.collection("users").doc(u.uid);
   const watch=(name,set)=>unsubs.push(base.collection(name).onSnapshot(
     s=>{set(s.docs.map(d=>({id:d.id,...d.data()})));render();},
     e=>toast("読み込みエラー: "+e.message)));
   watch("recipes",v=>recipes=v);
-  watch("cats",v=>{cats=v;renderCatControls();});
+  watch("cats",v=>{cats=v;catsLoaded=true;renderCatControls();if(refreshFormCats)refreshFormCats();});
   watch("images",v=>images=v);
 });
 
@@ -238,11 +254,15 @@ function renderCatControls(){
   keep($("selPurpose"),purposeCats(),"用途");
   keep($("selIng"),ingCats(),"食材");
 }
-const sKey=v=>String(v||"");
+const tNew=r=>toMs(r.createdAt), tUpd=r=>toMs(r.updatedAt)||toMs(r.createdAt);
+/* 日時のないレシピは、どちらの向きでも最後に置く */
+const byTime=(f,dir)=>(a,b)=>{const x=f(a),y=f(b);
+  if(!x||!y) return (y?1:0)-(x?1:0);
+  return (x-y)*dir;};
 const SORTS={
-  new:  (a,b)=>sKey(b.createdAt).localeCompare(sKey(a.createdAt)),
-  old:  (a,b)=>sKey(a.createdAt).localeCompare(sKey(b.createdAt)),
-  upd:  (a,b)=>sKey(b.updatedAt||b.createdAt).localeCompare(sKey(a.updatedAt||a.createdAt)),
+  new:  byTime(tNew,-1),
+  old:  byTime(tNew,1),
+  upd:  byTime(tUpd,-1),
   title:(a,b)=>norm(a.title).localeCompare(norm(b.title),"ja"),
 };
 function filtered(){
@@ -285,8 +305,8 @@ $("btnFav").onclick=()=>{favOnly=!favOnly;$("btnFav").classList.toggle("on",favO
 $("btnUnset").onclick=()=>{unsetOnly=!unsetOnly;$("btnUnset").classList.toggle("on",unsetOnly);render();};
 
 /* ---------- 詳細 ---------- */
-function openSheet(html){$("sheet").innerHTML=html;$("modal").classList.remove("hide");$("modal").scrollTop=0;}
-function closeSheet(){$("modal").classList.add("hide");currentId=null;}
+function openSheet(html){refreshFormCats=null;$("sheet").innerHTML=html;$("modal").classList.remove("hide");$("modal").scrollTop=0;}
+function closeSheet(){refreshFormCats=null;$("modal").classList.add("hide");currentId=null;}
 $("modal").addEventListener("click",e=>{if(e.target.id==="modal")closeSheet();});
 function ingText(i){return typeof i==="string"?i:[i.name,[i.amount,i.unit].filter(Boolean).join("")].filter(Boolean).join(" ");}
 function showDetail(id){
@@ -657,10 +677,52 @@ async function fetchRecipeFromUrl(url){
 
 /* ---------- 追加・編集 ---------- */
 $("btnAdd").onclick=()=>showForm(null);
+/* 取り込んだ分類がないときに出す候補。選んで保存したときに初めて登録される */
+const DEFAULT_CATS={
+  purpose:["ふつうに作る","冷凍ストック","ダイエット"],
+  ing:["鶏肉","豚肉","牛肉","ひき肉","魚介","卵","豆腐・大豆","野菜","きのこ","ごはん・麺","その他"]};
+const catsOf=kind=>kind==="purpose"?purposeCats():ingCats();
+/* 分類がないか、この登録画面で作ったものだけなら候補も並べる */
+const suggestCats=kind=>catsLoaded&&catsOf(kind).every(c=>c.source==="form")?DEFAULT_CATS[kind]:[];
+/* 登録画面の分類欄。値は既存の分類ならid、これから作る分類なら "@名前" */
+function catPicker(sel,kind,cur){
+  let val=cur||""; const added=[];
+  const same=name=>catsOf(kind).find(c=>norm(c.name)===norm(name));
+  const draw=()=>{
+    const list=catsOf(kind);
+    if(val[0]==="@"){const ex=same(val.slice(1)); if(ex) val=ex.id;}
+    const names=suggestCats(kind).concat(added).filter(n=>!same(n));
+    const o=(v,t)=>'<option value="'+esc(v)+'">'+esc(t)+"</option>";
+    sel.innerHTML=o("",catsLoaded?"（なし）":"読み込み中…")+list.map(c=>o(c.id,c.name)).join("")+
+      names.map(n=>o("@"+n,n)).join("")+o("__add","＋ 新しい分類を追加…");
+    sel.value=val; if(sel.selectedIndex<0) sel.value="";
+  };
+  sel.onchange=()=>{
+    if(sel.value==="__add"){
+      const name=(prompt(kind==="purpose"?"追加する用途の名前":"追加する食材の名前")||"").trim();
+      if(name){
+        const known=added.concat(suggestCats(kind)).find(n=>norm(n)===norm(name));
+        if(!known) added.push(name);
+        val="@"+(known||name);
+      }
+      draw();
+    }else val=sel.value;
+  };
+  draw();
+  return {draw, async resolve(){
+    if(val[0]!=="@") return val;
+    const name=val.slice(1), ex=same(name);
+    if(ex) return val=ex.id;
+    const order=catsOf(kind).reduce((m,c)=>Math.max(m,(c.order??0)+1),0);
+    const doc={kind,name,keywords:[],isDefault:false,source:"form",order,createdAt:new Date().toISOString()};
+    const ref=await col("cats").add(doc);
+    if(!cats.some(c=>c.id===ref.id)) cats.push({id:ref.id,...doc});
+    renderCatControls();
+    return val=ref.id;
+  }};
+}
 function showForm(r){
   const isNew=!r; r=r||{};
-  const opts=(list,cur)=>'<option value="">（なし）</option>'+list.map(c=>
-    '<option value="'+esc(c.id)+'"'+(c.id===cur?" selected":"")+">"+esc(c.name)+"</option>").join("");
   openSheet(
     '<div class="row"><button onclick="closeSheet()">← 戻る</button><span class="sp"></span>'+
     '<button id="fSave" class="pri">保存</button></div>'+
@@ -671,8 +733,8 @@ function showForm(r){
     '<button id="fFetch" type="button">📥 取得</button></div>'+
     '<div id="fFetchMsg" class="mut" style="margin-top:4px"></div><div id="fSrcPick"></div>'+
     '<label>何人分</label><input id="fServings" value="'+esc(r.servings||"")+'" placeholder="2人分">'+
-    '<label>用途</label><select id="fPurpose">'+opts(purposeCats(),r.purposeId)+"</select>"+
-    '<label>食材</label><select id="fIng">'+opts(ingCats(),r.ingId)+"</select>"+
+    '<label>用途</label><select id="fPurpose"></select>'+
+    '<label>食材</label><select id="fIng"></select>'+
     '<label>タグ（カンマ区切り）</label><input id="fTags" value="'+esc((r.tags||[]).join(","))+'">'+
     '<label>画像</label><div id="fImgs" class="imggrid"></div>'+
     '<div class="imgadd"><button id="fAddImg" type="button">🖼 画像を追加</button> '+
@@ -685,6 +747,8 @@ function showForm(r){
     '<label>メモ</label><textarea id="fMemo">'+esc(r.memo||"")+"</textarea>"+
     '<label>元のテキスト</label><textarea id="fRaw">'+esc(r.rawText||"")+"</textarea>"
   );
+  const pickP=catPicker($("fPurpose"),"purpose",r.purposeId), pickI=catPicker($("fIng"),"ing",r.ingId);
+  refreshFormCats=()=>{pickP.draw();pickI.draw();};
   const existImgs=isNew?[]:recipeImages(r.id).slice();
   const delImgIds=new Set(); const newImgFiles=[];
   const renderFImgs=()=>{
@@ -766,7 +830,6 @@ function showForm(r){
     if(!title){toast("タイトルを入れてね");return;}
     const now=new Date().toISOString();
     const data={title,url:$("fUrl").value.trim(),servings:$("fServings").value.trim(),
-      purposeId:$("fPurpose").value,ingId:$("fIng").value,
       tags:$("fTags").value.split(/[,、]/).map(s=>s.trim()).filter(Boolean),
       ingredients:$("fIngs").value.split("\n").map(s=>s.trim()).filter(Boolean).map(line=>{
         const m=line.match(/^(.*?)[\s　]+([0-9０-９./]+)\s*(.*)$/);
@@ -776,6 +839,7 @@ function showForm(r){
     if(fetchedMeta.videoId) data.videoId=fetchedMeta.videoId;
     if(fetchedMeta.thumbnail&&!r.thumbnail) data.thumbnail=fetchedMeta.thumbnail;
     try{
+      data.purposeId=await pickP.resolve(); data.ingId=await pickI.resolve();
       let rid=r.id;
       if(isNew){const ref=await col("recipes").add({...data,favorite:false,
         source:fetchedMeta.videoId?"youtube":"manual",createdAt:now});rid=ref.id;}
