@@ -14,8 +14,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Recipino">
 <style>
-:root{color-scheme:light dark;--bg:#fff8f2;--card:#fff;--ink:#3a2a22;--mut:#8a7668;--acc:#e8734a;--acc2:#f6c177;--line:#f0ded2;--headerbg:rgba(255,248,242,.95);--chipbg:#fdeee3;--chipink:#9a5a3c;--imgbg:#f6e8dc;--prebg:#faf3ec;--link:#c9542a;--toastbg:#3a2a22;--toastink:#fff}
-@media(prefers-color-scheme:dark){:root{--bg:#1c1512;--card:#2a201b;--ink:#f3e7dd;--mut:#b8a294;--acc:#f0835a;--acc2:#8a5a33;--line:#46362d;--headerbg:rgba(28,21,18,.95);--chipbg:#3d2c22;--chipink:#f0c9a8;--imgbg:#382a22;--prebg:#241b16;--link:#ffa07a;--toastbg:#f3e7dd;--toastink:#2a201b}}
+:root{color-scheme:light dark;--bg:#fff8f2;--card:#fff;--ink:#3a2a22;--mut:#8a7668;--acc:#e8734a;--acc2:#f6c177;--line:#f0ded2;--headerbg:rgba(255,248,242,.95);--chipbg:#fdeee3;--chipink:#9a5a3c;--imgbg:#f6e8dc;--prebg:#faf3ec;--link:#c9542a;--toastbg:#3a2a22;--toastink:#fff;--nP:#d4603a;--nF:#edac51;--nC:#8fa87c}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1512;--card:#2a201b;--ink:#f3e7dd;--mut:#b8a294;--acc:#f0835a;--acc2:#8a5a33;--line:#46362d;--headerbg:rgba(28,21,18,.95);--chipbg:#3d2c22;--chipink:#f0c9a8;--imgbg:#382a22;--prebg:#241b16;--link:#ffa07a;--toastbg:#f3e7dd;--toastink:#2a201b;--nP:#f0835a;--nF:#f2c27a;--nC:#a9c097}}
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:var(--bg);color:var(--ink)}
 header{position:sticky;top:0;background:var(--headerbg);backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:10px 14px;z-index:5}
 h1{font-size:20px;margin:0;display:inline-block}h1 .sub{font-size:12px;color:var(--mut);font-weight:normal;margin-left:6px}
@@ -64,6 +64,13 @@ body.selecting main{padding-bottom:170px}
 ul,ol{margin:4px 0;padding-left:22px;line-height:1.7}
 pre{white-space:pre-wrap;word-break:break-word;background:var(--prebg);border-radius:10px;padding:10px;font-size:13px;line-height:1.6}
 a{color:var(--link)}.mut{color:var(--mut);font-size:13px}
+.pfcbar{display:flex;height:14px;border-radius:999px;overflow:hidden;background:var(--line);margin:6px 0 8px}
+.pfcbar span{display:block;height:100%}
+.pfclg{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--mut)}
+.pfclg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.kcal{font-size:19px;font-weight:bold;margin:2px 0 0}
+.nutgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px;margin-bottom:8px}
+.nutgrid .mut{display:block;margin-bottom:2px}
 label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
 .hide{display:none!important}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--toastbg);color:var(--toastink);padding:10px 18px;border-radius:999px;z-index:30;font-size:14px;max-width:92vw;text-align:center}
@@ -399,6 +406,27 @@ function openSheet(html){refreshFormCats=null;$("sheet").innerHTML=html;$("modal
 function closeSheet(){refreshFormCats=null;$("modal").classList.add("hide");currentId=null;}
 $("modal").addEventListener("click",e=>{if(e.target.id==="modal")closeSheet();});
 function ingText(i){return typeof i==="string"?i:[i.name,[i.amount,i.unit].filter(Boolean).join("")].filter(Boolean).join(" ");}
+/* PFCは重さではなくエネルギー比で見せる。脂質は1gで9kcalあり、
+   グラムのままだと実際の重みが伝わらないため。 */
+function pfcBlock(n){
+  if(!n) return "";
+  const num=v=>{const x=parseFloat(v);return isNaN(x)?0:x;};
+  const P=num(n.proteinG),F=num(n.fatG),C=num(n.carbsG);
+  const kp=P*4,kf=F*9,kc=C*4,tot=kp+kf+kc;
+  const kcal=n.kcal!=null&&n.kcal!==""?n.kcal:(tot?Math.round(tot):null);
+  if(kcal==null&&!tot) return "";
+  const basis=n.basis==="per_serving"?"（1人分）":n.basis==="total"?"（全量）":"";
+  /* 端数で合計が100%にならないので、最後のひとつで帳尻を合わせる */
+  const pp=tot?Math.round(kp/tot*100):0, pf=tot?Math.round(kf/tot*100):0;
+  const pc=tot?100-pp-pf:0;
+  const seg=(w,c)=>w>0?'<span style="width:'+w+'%;background:'+c+'"></span>':"";
+  const leg=(c,k,g,v)=>'<span><i style="background:'+c+'"></i>'+k+" "+g+"g・"+v+"%</span>";
+  return "<h3>栄養の目安"+basis+"</h3>"+
+    (kcal!=null?'<p class="kcal">'+esc(kcal)+" kcal</p>":"")+
+    (tot?'<div class="pfcbar">'+seg(pp,"var(--nP)")+seg(pf,"var(--nF)")+seg(pc,"var(--nC)")+"</div>"+
+      '<div class="pfclg">'+leg("var(--nP)","P たんぱく質",P,pp)+leg("var(--nF)","F 脂質",F,pf)+
+      leg("var(--nC)","C 炭水化物",C,pc)+"</div>":"");
+}
 function showDetail(id){
   const r=recipes.find(x=>x.id===id); if(!r) return; currentId=id;
   const ims=recipeImages(id), n=r.nutrition;
@@ -414,8 +442,7 @@ function showDetail(id){
     ims.map(im=>{const s=imgSrc(im);return s?'<img class="ph" src="'+esc(s)+'" alt="">':"";}).join("")+
     '<div class="imgadd"><button id="dAddImg">🖼 画像を追加</button>'+
     '<input id="dImgFile" type="file" accept="image/*" multiple class="hide"></div>'+
-    (n&&n.kcal!=null?'<p class="mut">栄養の目安: '+esc(n.kcal)+"kcal / たんぱく質"+esc(n.proteinG??"-")+"g / 脂質"+esc(n.fatG??"-")+"g / 炭水化物"+esc(n.carbsG??"-")+"g"+
-      (n.basis==="per_serving"?"（1人分）":n.basis==="total"?"（全量）":"")+"</p>":"")+
+    pfcBlock(n)+
     ((r.ingredients||[]).length?"<h3>材料</h3><ul>"+r.ingredients.map(i=>"<li>"+esc(ingText(i))+"</li>").join("")+"</ul>":"")+
     ((r.steps||[]).length?"<h3>作り方</h3><ol>"+r.steps.map(s=>"<li>"+esc(typeof s==="string"?s:(s.text||JSON.stringify(s)))+"</li>").join("")+"</ol>":"")+
     (r.memo?"<h3>メモ</h3><pre>"+esc(r.memo)+"</pre>":"")+
@@ -811,6 +838,7 @@ function catPicker(sel,kind,cur){
     return val=ref.id;
   }};
 }
+const nv=(r,k)=>{const v=r.nutrition&&r.nutrition[k];return v==null||v===""?"":v;};
 function showForm(r){
   const isNew=!r; r=r||{};
   openSheet(
@@ -834,6 +862,17 @@ function showForm(r){
       esc((r.ingredients||[]).map(ingText).join("\n"))+"</textarea>"+
     '<label>作り方（1行に1手順）</label><textarea id="fSteps">'+
       esc((r.steps||[]).map(s=>typeof s==="string"?s:(s.text||"")).join("\n"))+"</textarea>"+
+    '<label>栄養（任意）</label>'+
+    '<div class="nutgrid">'+
+      '<div><span class="mut">エネルギー</span><input id="fKcal" inputmode="decimal" placeholder="kcal" value="'+esc(nv(r,"kcal"))+'"></div>'+
+      '<div><span class="mut">たんぱく質 P</span><input id="fP" inputmode="decimal" placeholder="g" value="'+esc(nv(r,"proteinG"))+'"></div>'+
+      '<div><span class="mut">脂質 F</span><input id="fF" inputmode="decimal" placeholder="g" value="'+esc(nv(r,"fatG"))+'"></div>'+
+      '<div><span class="mut">炭水化物 C</span><input id="fC" inputmode="decimal" placeholder="g" value="'+esc(nv(r,"carbsG"))+'"></div>'+
+    '</div>'+
+    '<select id="fBasis">'+
+      ['','per_serving','total'].map(v=>'<option value="'+v+'"'+((r.nutrition&&r.nutrition.basis||"")===v?" selected":"")+">"+
+        (v==="per_serving"?"1人分あたり":v==="total"?"全量":"（基準を選ばない）")+"</option>").join("")+"</select>"+
+    '<p class="mut" style="margin:4px 0 0">エネルギーを空にして P・F・C だけ入れると、4/9/4kcalで自動計算するよ。</p>'+
     '<label>メモ</label><textarea id="fMemo">'+esc(r.memo||"")+"</textarea>"+
     '<label>元のテキスト</label><textarea id="fRaw">'+esc(r.rawText||"")+"</textarea>"
   );
@@ -926,6 +965,13 @@ function showForm(r){
         return m?{name:m[1],amount:m[2],unit:m[3]||""}:{name:line,amount:"",unit:""};}),
       steps:$("fSteps").value.split("\n").map(s=>s.trim()).filter(Boolean),
       memo:$("fMemo").value,rawText:$("fRaw").value,updatedAt:now};
+    const numOrNull=v=>{const x=parseFloat(String(v).replace(/[^\d.]/g,""));return isNaN(x)?null:x;};
+    const P=numOrNull($("fP").value),F=numOrNull($("fF").value),C=numOrNull($("fC").value);
+    let K=numOrNull($("fKcal").value);
+    if(K==null&&(P!=null||F!=null||C!=null)) K=Math.round((P||0)*4+(F||0)*9+(C||0)*4);
+    data.nutrition=(K!=null||P!=null||F!=null||C!=null)
+      ? {kcal:K,proteinG:P,fatG:F,carbsG:C,basis:$("fBasis").value}
+      : null;
     if(fetchedMeta.videoId) data.videoId=fetchedMeta.videoId;
     if(fetchedMeta.thumbnail&&!r.thumbnail) data.thumbnail=fetchedMeta.thumbnail;
     try{
